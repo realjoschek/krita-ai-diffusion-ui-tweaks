@@ -228,12 +228,15 @@ class DocumentModel(QObject, ObservableProperties):
             self.clear_error()
 
     def generate(self):
-        self._generate(self.queue_mode)
+        self._generate(self.queue_mode, self.batch_count)
+
+    def generate_ten(self):
+        self._generate(QueueMode.back, 10)
 
     def generate_replace(self):
-        self._generate(QueueMode.replace)
+        self._generate(QueueMode.replace, self.batch_count)
 
-    def _generate(self, queue_mode: QueueMode):
+    def _generate(self, queue_mode: QueueMode, count: int):
         """Enqueue image generation for the current setup."""
         if self.layers.get_active() is None:
             return
@@ -248,9 +251,7 @@ class DocumentModel(QObject, ObservableProperties):
             self.report_error(util.log_error(e))
             return
         self.clear_error()
-        jobs = self.enqueue_jobs(
-            input, JobKind.diffusion, job_params, cond_orig, self.batch_count, queue_mode
-        )
+        jobs = self.enqueue_jobs(input, JobKind.diffusion, job_params, cond_orig, count, queue_mode)
         eventloop.run(_report_errors(self, jobs))
 
     def get_generation_context(self):

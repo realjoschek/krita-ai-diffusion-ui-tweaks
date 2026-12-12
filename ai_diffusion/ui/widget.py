@@ -46,7 +46,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..backend.client import filter_supported_styles, resolve_arch
-from ..backend.workflow import apply_strength, snap_to_percent
+from ..backend.workflow import sampling_from_style, snap_to_percent
 from ..localization import translate as _
 from ..model.connection import ConnectionState
 from ..model.jobs import JobKind
@@ -708,23 +708,28 @@ class StrengthWidget(DoubleSliderSpinBox):
         self.widget().setToolTip(tooltip)
 
 
-def _get_steps(model: DocumentModel):
+def _is_live_sampling(model: DocumentModel):
     is_live = model.live.is_active
     if model.workspace is Workspace.animation:
         is_live = model.animation.sampling_quality is SamplingQuality.fast
-    return model.active_style.get_steps(is_live=is_live)
+    return is_live
 
 
 def _apply_strength(model: DocumentModel, strength_percent: int):
     if strength_percent <= 0:
         return 0, 0
-    min_steps, max_steps = _get_steps(model)
-    strength = strength_percent / 100
-    return apply_strength(strength, steps=max_steps, min_steps=min_steps)
+    sampling = sampling_from_style(
+        model.active_style, strength_percent / 100, _is_live_sampling(model)
+    )
+    return sampling.total_steps, sampling.start_step
 
 
 def _nearest_percent(model: DocumentModel, strength_percent: int) -> int | None:
-    _, max_steps = _get_steps(model)
+    is_live = _is_live_sampling(model)
+    if model.active_style.sampler_preset(is_live).round_steps_down:
+        # Snapping 62.5% to 62% would drop another step on an eight-step schedule.
+        return strength_percent
+    _, max_steps = model.active_style.get_steps(is_live)
     steps, start_at_step = _apply_strength(model, strength_percent)
     return snap_to_percent(steps, start_at_step, max_steps=max_steps)
 
@@ -936,19 +941,6 @@ class GenerateButton(QPushButton):
                 rect.width() - cost_width - seed_width - pixmap_width - 4, 0, 0, 0
             )
             style.drawItemPixmap(painter, resolution_rect, align, pixmap)
-
-
-class LiveToggleButton(QPushButton):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setText(_("Live"))
-        self.setCheckable(True)
-        self.setIcon(theme.icon("play"))
-        self.setToolTip(_("Start/stop live preview"))
-
-    def minimumSizeHint(self):
-        fm = self.fontMetrics()
-        return QSize(fm.horizontalAdvance(self.text()) + 12, 12 + int(1.3 * fm.height()))
 
 
 class ErrorBox(QFrame):

@@ -222,9 +222,12 @@ class Style(QObject):
             self_attention_guidance=self.self_attention_guidance,
         )
 
-    def get_steps(self, is_live: bool):
+    def sampler_preset(self, is_live: bool):
         sampler_name = self.live_sampler if is_live else self.sampler
-        preset = SamplerPresets.instance()[sampler_name]
+        return SamplerPresets.instance()[sampler_name]
+
+    def get_steps(self, is_live: bool):
+        preset = self.sampler_preset(is_live)
         max_steps = self.live_sampler_steps if is_live else self.sampler_steps
         max_steps = preset.steps if preset.fixed_step_count else max_steps or preset.steps
         min_steps = min(preset.minimum_steps, max_steps)
@@ -354,6 +357,7 @@ class SamplerPreset(NamedTuple):
     minimum_steps: int = 4
     hidden: bool = False
     fixed_step_count: bool = False
+    round_steps_down: bool = False
 
 
 class SamplerPresets:

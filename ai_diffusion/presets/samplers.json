@@ -95,6 +95,15 @@
         "minimum_steps": 4,
         "cfg": 5.0
     },
+    "Krea 2 Turbo - Euler": {
+        "sampler": "euler",
+        "scheduler": "simple",
+        "steps": 8,
+        "fixed_step_count": true,
+        "minimum_steps": 1,
+        "round_steps_down": true,
+        "cfg": 1.0
+    },
     "Flux - Euler simple": {
         "sampler": "euler",
         "scheduler": "simple",

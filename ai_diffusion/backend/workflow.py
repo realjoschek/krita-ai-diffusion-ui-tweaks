@@ -63,10 +63,9 @@ def generate_seed():
 
 
 def sampling_from_style(style: Style, strength: float, is_live: bool):
-    sampler_name = style.live_sampler if is_live else style.sampler
     cfg = style.live_cfg_scale if is_live else style.cfg_scale
     min_steps, max_steps = style.get_steps(is_live=is_live)
-    preset = SamplerPresets.instance()[sampler_name]
+    preset = style.sampler_preset(is_live)
     result = SamplingInput(
         sampler=preset.sampler,
         scheduler=preset.scheduler,
@@ -74,11 +73,18 @@ def sampling_from_style(style: Style, strength: float, is_live: bool):
         total_steps=max_steps,
     )
     if strength < 1.0:
-        result.total_steps, result.start_step = apply_strength(strength, max_steps, min_steps)
+        result.total_steps, result.start_step = apply_strength(
+            strength, max_steps, min_steps, round_down=preset.round_steps_down
+        )
     return result
 
 
-def apply_strength(strength: float, steps: int, min_steps: int = 0):
+def apply_strength(strength: float, steps: int, min_steps: int = 0, *, round_down=False):
+    if round_down:
+        # Keep the original schedule even when the requested strength falls below one step.
+        count = max(min_steps, math.floor(steps * strength)) if strength > 0 else 0
+        return steps, steps - count
+
     start_at_step = round(steps * (1 - strength))
 
     if min_steps and steps - start_at_step < min_steps:

@@ -808,28 +808,38 @@ class DocumentModel(QObject, ObservableProperties):
         behavior=ApplyBehavior.layer,
         region_behavior=ApplyRegionBehavior.layer_group,
         prefix="",
+        *,
+        add_mask=False,
     ):
         if (active := self.layers.get_active()) is None:
             return
+        if add_mask and active.type is LayerType.transparency:
+            active = active.parent_layer or active
         if params.resize_canvas and self.document.extent != image.extent:
             self.document.resize_canvas(*image.extent)
 
         bounds = Bounds(*params.bounds.offset, *image.extent)
         if len(params.regions) == 0 or region_behavior is ApplyRegionBehavior.none:
             if behavior is ApplyBehavior.replace:
-                self.layers.update_layer_image(active, image, bounds)
+                self.layers.update_layer_image(active, image, bounds, preserve_masks=add_mask)
             else:
                 name = f"{prefix}{trim_text(params.name, 200)} ({params.seed})"
                 pos = active if behavior is ApplyBehavior.layer_active else None
-                self.layers.create(name, image, bounds, above=pos)
+                layer = self.layers.create(name, image, bounds, above=pos)
+                if add_mask:
+                    self.layers.active = self.layers.create_mask(
+                        _("Transparency Mask"), None, bounds, layer
+                    )
         else:  # apply to regions
             with RestoreActiveLayer(self.layers) as restore:
                 active_id = Region.link_target(active).id_string
                 for job_region in params.regions:
                     result = self.create_result_layer(
-                        image, params, job_region, region_behavior, prefix
+                        image, params, job_region, region_behavior, prefix, add_mask=add_mask
                     )
-                    if job_region.layer_id == active_id:
+                    if job_region.layer_id == active_id or (
+                        add_mask and restore.target is restore.previous
+                    ):
                         restore.target = result
 
     def create_result_layer(
@@ -839,6 +849,8 @@ class DocumentModel(QObject, ObservableProperties):
         job_region: JobRegion,
         behavior: ApplyRegionBehavior,
         prefix="",
+        *,
+        add_mask=False,
     ):
         prompt = " ".join(job_region.prompt.splitlines())
         name = f"{prefix}{prompt} ({params.seed})"
@@ -850,7 +862,7 @@ class DocumentModel(QObject, ObservableProperties):
         if behavior is ApplyRegionBehavior.replace and region_layer.type is not LayerType.group:
             region = self.regions.find_linked(region_layer)
             new_layer = self.layers.update_layer_image(
-                region_layer, image, params.bounds, blend=BlendMode.keep
+                region_layer, image, params.bounds, blend=BlendMode.keep, preserve_masks=add_mask
             )
             if region is not None:
                 region.link(new_layer)
@@ -894,9 +906,12 @@ class DocumentModel(QObject, ObservableProperties):
         if job_region.is_background:
             insert_pos = self.regions.last_unlinked_layer(region_layer)
 
-        return self.layers.create(
+        layer = self.layers.create(
             name, region_image, region_bounds, parent=region_layer, above=insert_pos
         )
+        if add_mask:
+            return self.layers.create_mask(_("Transparency Mask"), None, region_bounds, layer)
+        return layer
 
     def apply_generated_result(
         self, job_id: str, index: int, behavior: ApplyBehavior | None = None
@@ -904,11 +919,12 @@ class DocumentModel(QObject, ObservableProperties):
         job = self.jobs.find(job_id)
         assert job is not None, "Cannot apply result, invalid job id"
 
+        add_mask = settings.add_transparency_mask and job.kind is JobKind.diffusion
         if job.kind is JobKind.animation and len(job.results) > 1:
             self.apply_animation(job)
         elif job.params.is_layered and len(job.results) > 1:
             for i, image in enumerate(job.results):
-                self.apply_result(image, job.params, prefix=f"[Layer {i + 1}] ")
+                self.apply_result(image, job.params, prefix=f"[Layer {i + 1}] ", add_mask=add_mask)
         else:
             self.apply_result(
                 job.results[index],
@@ -916,6 +932,7 @@ class DocumentModel(QObject, ObservableProperties):
                 behavior or settings.apply_behavior,
                 settings.apply_region_behavior,
                 "[Generated] ",
+                add_mask=add_mask,
             )
         if self._layer:
             self._layer.remove()

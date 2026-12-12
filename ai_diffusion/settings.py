@@ -351,6 +351,13 @@ class Settings(QObject):
         _("Choose how result images are applied to the canvas (generation workspaces)"),
     )
 
+    add_transparency_mask: bool
+    _add_transparency_mask = Setting(
+        _("Add Transparency Mask"),
+        False,
+        _("Add and select a white transparency mask on each new generation layer."),
+    )
+
     apply_region_behavior: ApplyRegionBehavior
     _apply_region_behavior = Setting("Apply Region Behavior", ApplyRegionBehavior.layer_group)
 

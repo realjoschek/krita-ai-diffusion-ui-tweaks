@@ -361,6 +361,7 @@ class RestoreActiveLayer:
     def __exit__(self, exc_type, exc_value, traceback):
         # Some operations like inserting a new layer change the active layer as a side effect.
         # It doesn't happen directly, so changing it back in the same call doesn't work.
+        self._observer.pending_restore = self
         eventloop.run(self._restore())
 
     async def _restore(self):
@@ -370,7 +371,9 @@ class RestoreActiveLayer:
                 await eventloop.wait_until(
                     lambda: self.previous is not None and not self.previous.is_active, no_error=True
                 )
-            self._observer.active = self.target
+            # A later apply may already have selected a new mask over the preview.
+            if self._observer.pending_restore is self:
+                self._observer.active = self.target
 
 
 class LayerManager(QObject):
@@ -390,6 +393,7 @@ class LayerManager(QObject):
         self._layers: dict[QUuid, Layer] = {}
         self._active_id = QUuid()
         self._active_node: Layer | None = None
+        self.pending_restore: RestoreActiveLayer | None = None
         self._timer: QTimer
         self._is_updating = False
 
@@ -496,6 +500,7 @@ class LayerManager(QObject):
     @active.setter
     def active(self, layer: Layer):
         if self._doc is not None:
+            self.pending_restore = None
             self._doc.setActiveNode(layer.node)
             self.update()
 
@@ -537,11 +542,14 @@ class LayerManager(QObject):
         layer.refresh()
         return layer
 
-    def create_mask(self, name: str, img: Image, bounds: Bounds, parent: Layer | None = None):
-        assert img.is_mask
+    def create_mask(
+        self, name: str, img: Image | None, bounds: Bounds, parent: Layer | None = None
+    ):
+        assert img is None or img.is_mask
         doc = ensure(self._doc)
         node = doc.createTransparencyMask(name)
-        node.setPixelData(img.data, *bounds)
+        data = img.data if img is not None else QByteArray(bounds.extent.pixel_count, b"\xff")
+        node.setPixelData(data, *bounds)
         return self._insert(node, parent=parent)
 
     def create_group(self, name: str, above: Layer | None = None):
@@ -558,14 +566,37 @@ class LayerManager(QObject):
         group_node.addChildNode(layer.node, None)
         return self.wrap(group_node)
 
-    def update_layer_image(self, layer: Layer, image: Image, bounds: Bounds, blend=BlendMode.alpha):
+    def update_layer_image(
+        self,
+        layer: Layer,
+        image: Image,
+        bounds: Bounds,
+        blend=BlendMode.alpha,
+        *,
+        preserve_masks=False,
+    ):
         """Update layer pixel data by creating a new layer to allow undo."""
         layer_bounds = layer.bounds
         if blend is not BlendMode.keep:
             layer_bounds = Bounds.union(layer_bounds, bounds)
-        content = layer.get_pixels(layer_bounds)
+        masks = []
+        if preserve_masks and layer.type is LayerType.paint:
+            masks = [child for child in layer.child_layers if child.type is LayerType.transparency]
+        if masks:
+            # Read unmasked pixels so the transparency isn't baked in and applied twice.
+            content = Image.from_packed_bytes(
+                layer.node.pixelData(*layer_bounds), layer_bounds.extent
+            )
+        else:
+            content = layer.get_pixels(layer_bounds)
         content.draw_image(image, bounds.relative_to(layer_bounds).offset, blend=blend)
         replacement = self.create(layer.name, content, layer_bounds, above=layer)
+        for mask in masks:
+            if layer.node.removeChildNode(mask.node) is False:
+                raise RuntimeError("Could not detach the transparency mask")
+            if replacement.node.addChildNode(mask.node, None) is False:
+                layer.node.addChildNode(mask.node, None)
+                raise RuntimeError("Could not transfer the transparency mask")
         layer.remove_later()
         return replacement
 

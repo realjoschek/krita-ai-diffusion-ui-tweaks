@@ -744,6 +744,7 @@ class InterfaceSettings(SettingsTab):
             ComboBoxSetting(S._generation_finished_action, parent=self),
         )
         self.add("apply_behavior", ComboBoxSetting(S._apply_behavior, parent=self))
+        self.add("add_transparency_mask", SwitchSetting(S._add_transparency_mask, parent=self))
         self.add("apply_region_behavior", ComboBoxSetting(S._apply_region_behavior, parent=self))
         self.add("apply_behavior_live", ComboBoxSetting(S._apply_behavior_live, parent=self))
         self.add(

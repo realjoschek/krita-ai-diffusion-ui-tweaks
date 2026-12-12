@@ -356,7 +356,7 @@ class ComfyWorkflow:
         if arch.is_flux_like:
             positive = self.flux_guidance(cond.positive, cfg if cfg > 1 else 3.5)
             guider = self.basic_guider(model, positive)
-        elif is_one(cfg):
+        elif is_one(cfg) or arch is Arch.ideogram46:
             guider = self.basic_guider(model, cond.positive)
         else:
             guider = self.cfg_guider(model, cond, cfg)
@@ -373,7 +373,7 @@ class ComfyWorkflow:
             sampler=self.sampler_select(sampler),
             sigmas=sigmas,
             latent_image=latent_image,
-        )[1]
+        )[0 if arch is Arch.ideogram46 else 1]
 
     def scheduler_sigmas(
         self,
@@ -424,6 +424,18 @@ class ComfyWorkflow:
                 sigma_min=0.0291675,
                 mu=0.0,
                 beta=0.5,
+            )
+        elif scheduler == "ideogram46":
+            extent = extent or Extent(1024, 1024)
+            return self.add(
+                "Ideogram4Scheduler",
+                1,
+                steps=steps,
+                width=extent.width,
+                height=extent.height,
+                mu=1.25,
+                std=2.25,
+                alpha=0.25,
             )
         elif scheduler == "flux2":
             extent = extent or Extent(1024, 1024)
@@ -594,7 +606,7 @@ class ComfyWorkflow:
         w, h = extent.width, extent.height
         if arch.is_flux_like or arch.is_qwen_like or arch in (Arch.sd3, Arch.chroma, Arch.zimage):
             return self.add("EmptySD3LatentImage", 1, width=w, height=h, batch_size=batch_size)
-        if arch.is_flux2 or arch is Arch.ernie:
+        if arch.is_flux2 or arch in (Arch.ernie, Arch.ideogram46):
             return self.add("EmptyFlux2LatentImage", 1, width=w, height=h, batch_size=batch_size)
         else:
             return self.add("EmptyLatentImage", 1, width=w, height=h, batch_size=batch_size)
@@ -663,6 +675,29 @@ class ComfyWorkflow:
             pixels=pixels,
         )
         return ConditioningOutput(pos, neg), model
+
+    def reference_multi_latent(self, positive: Output, vae: Output, images: list[Output]):
+        inputs = {f"images.image{i}": image for i, image in enumerate(images)}
+        return self.add(
+            "ReferenceMultiLatent",
+            3,
+            positive=positive,
+            vae=vae,
+            resolution="keep resolution",
+            **inputs,
+        )
+
+    def ideogram_snapback(self, image: Output, reference: Output):
+        return self.add(
+            "Ideogram46Snapback",
+            1,
+            image=image,
+            reference=reference,
+            change_threshold=15.0,
+            blur=8.0,
+            feather=60.0,
+            shade_match=True,
+        )
 
     def reference_latent(self, conditioning: Output, latent: Output):
         return self.add("ReferenceLatent", 1, conditioning=conditioning, latent=latent)

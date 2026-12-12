@@ -93,6 +93,7 @@ class Arch(Enum):
     ernie = "ERNIE Image"
     krea2 = "Krea 2"
     moss = "Moss"
+    ideogram46 = "Ideogram 4.6"
 
     auto = "Automatic"
     all = "All"
@@ -139,6 +140,12 @@ class Arch(Enum):
             return Arch.ernie
         if string == "krea2":
             return Arch.krea2
+        if string in ("ideogram4.6", "ideogram46", "ideogram-4.6", "ideogram_4.6"):
+            return Arch.ideogram46
+        if string in ("unknown", "ideogram4", "ideogram") and (
+            "ideogram46" in filename.replace("_", "").replace("-", "").replace(".", "")
+        ):
+            return Arch.ideogram46
         if string == "moss-image":
             return Arch.moss
         return None
@@ -196,7 +203,7 @@ class Arch(Enum):
 
     @property
     def supports_cfg(self):
-        return self not in [Arch.flux, Arch.flux_k]
+        return self not in [Arch.flux, Arch.flux_k, Arch.ideogram46]
 
     @property
     def supports_alpha(self):
@@ -208,7 +215,7 @@ class Arch(Enum):
 
     @property
     def supports_edit(self):  # includes text-to-image models that can also edit
-        return self.is_edit or self.is_flux2 or self is Arch.qwen2
+        return self.is_edit or self.is_flux2 or self in (Arch.qwen2, Arch.ideogram46)
 
     @property
     def is_sdxl_like(self):
@@ -246,7 +253,7 @@ class Arch(Enum):
                 return ["t5"]
             case Arch.qwen | Arch.qwen_e | Arch.qwen_e_p:
                 return ["qwen"]
-            case Arch.qwen2:
+            case Arch.qwen2 | Arch.ideogram46:
                 return ["qwen_3vl_8b"]
             case Arch.anima:
                 return ["qwen_3_06b"]
@@ -283,6 +290,7 @@ class Arch(Enum):
             Arch.ernie,
             Arch.krea2,
             Arch.moss,
+            Arch.ideogram46,
         ]
 
 
@@ -425,7 +433,7 @@ class ControlMode(Enum):
 
     def can_substitute_instruction(self, arch: Arch):
         """True if this control mode is covered by instruction-following edit models."""
-        if arch.is_flux2 or arch is Arch.qwen2:
+        if arch.is_flux2 or arch in (Arch.qwen2, Arch.ideogram46):
             return self in [
                 ControlMode.style,
                 ControlMode.composition,
@@ -848,6 +856,7 @@ search_paths: dict[str, list[str]] = {
     resource_id(ResourceKind.vae, Arch.zimage, "default"): ["z-image", "flux-", "flux_", "flux/", "flux1", "ae.s"],
     resource_id(ResourceKind.vae, Arch.ernie, "default"): ["flux2"],
     resource_id(ResourceKind.vae, Arch.krea2, "default"): ["qwen_image"],
+    resource_id(ResourceKind.vae, Arch.ideogram46, "default"): ["flux2-vae.safetensors", "flux2_vae", "flux2"],
     resource_id(ResourceKind.vae, Arch.moss, "default"): ["flux2"],
 }
 # fmt: on
@@ -888,6 +897,8 @@ required_resource_ids = {
     ResourceId(ResourceKind.vae, Arch.ernie, "default"),
     ResourceId(ResourceKind.text_encoder, Arch.krea2, "qwen_3vl_4b"),
     ResourceId(ResourceKind.vae, Arch.krea2, "default"),
+    ResourceId(ResourceKind.text_encoder, Arch.ideogram46, "qwen_3vl_8b"),
+    ResourceId(ResourceKind.vae, Arch.ideogram46, "default"),
     ResourceId(ResourceKind.text_encoder, Arch.moss, "qwen_35_9b"),
     ResourceId(ResourceKind.vae, Arch.moss, "default"),
 }

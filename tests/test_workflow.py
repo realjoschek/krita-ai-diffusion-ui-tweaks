@@ -27,14 +27,14 @@ from ai_diffusion.backend.comfy_client import ComfyClient
 from ai_diffusion.backend.comfy_workflow import ComfyWorkflow
 from ai_diffusion.backend.resources import ControlMode, ResourceKind, resource_id
 from ai_diffusion.backend.workflow import detect_inpaint
-from ai_diffusion.files import File, FileCollection, FileLibrary, FileSource
+from ai_diffusion.files import File, FileCollection, FileFormat, FileLibrary, FileSource
 from ai_diffusion.image import Bounds, Extent, Image, Mask
 from ai_diffusion.pose import Pose
 from ai_diffusion.settings import PerformanceSettings
 from ai_diffusion.style import Arch, Style
 from ai_diffusion.util import ensure
 
-from .config import image_dir, reference_dir, result_dir, test_dir
+from .config import image_dir, reference_dir, result_dir, root_dir, test_dir
 from .workflow_common import client as client  # noqa: PLC0414
 from .workflow_common import (
     create,
@@ -139,6 +139,57 @@ def test_anima_lllite_control_workflow():
     assert w.root[str(model.node - 1)]["inputs"]["weights"] == "anima-lllite-anytest.safetensors"
     assert any(n["class_type"] == "ETN_control_load" for n in w.root.values())
     assert not any(n["class_type"] == "ControlNetLoader" for n in w.root.values())
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_ideogram46_workflow(edit):
+    style = ensure(Style.load(root_dir / "ai_diffusion/styles/ideogram-4-6.json"))
+    name = "ideogram_4.6_int8_convrot.safetensors"
+    arch = ensure(Arch.from_string("unknown", filename=name))
+    assert arch is Arch.ideogram46 and arch.supports_edit
+    assert Arch.from_string("unknown", filename="ideogram_4_bf16.safetensors") is None
+    models = ClientModels()
+    models.checkpoints[name] = CheckpointInfo(name, arch, FileFormat.diffusion)
+    models.resources[resource_id(ResourceKind.text_encoder, Arch.all, "qwen_3vl_8b")] = (
+        "qwen3vl_8b_bf16.safetensors"
+    )
+    models.resources[resource_id(ResourceKind.vae, arch, "default")] = "flux2-vae.safetensors"
+    extent = Extent(1024, 768)
+    job = workflow.prepare(
+        WorkflowKind.refine if edit else WorkflowKind.generate,
+        Image.create(extent, fill=0) if edit else extent,
+        ConditioningInput("Orange sky", edit_reference=edit),
+        style,
+        42,
+        models,
+        FileLibrary(FileCollection(), FileCollection()),
+        PerformanceSettings(batch_size=1),
+    )
+    graph = workflow.create(job, models).root
+    nodes = {n["class_type"]: n["inputs"] for n in graph.values()}
+    assert nodes["CLIPLoader"]["type"] == "ideogram4"
+    assert nodes["CLIPTextEncode"]["text"] == "Orange sky"
+    assert "Ideogram46MagicPrompt" not in nodes and "LoraLoader" not in nodes
+    assert nodes["Ideogram4Scheduler"] == {
+        "steps": 12,
+        "width": 1024,
+        "height": 768,
+        "mu": 1.25,
+        "std": 2.25,
+        "alpha": 0.25,
+    }
+    assert nodes["KSamplerSelect"]["sampler_name"] == "euler"
+    assert "BasicGuider" in nodes and nodes["VAEDecode"]["samples"][1] == 0
+    latent, slot = nodes["SamplerCustomAdvanced"]["latent_image"]
+    if edit:
+        assert graph[latent]["class_type"] == "ReferenceMultiLatent" and slot == 2
+        assert (
+            nodes["Ideogram46Snapback"]["reference"]
+            == nodes["ReferenceMultiLatent"]["images.image0"]
+        )
+    else:
+        assert graph[latent]["class_type"] == "EmptyFlux2LatentImage" and slot == 0
+        assert "Ideogram46Snapback" not in nodes
 
 
 def test_prepare_lora():

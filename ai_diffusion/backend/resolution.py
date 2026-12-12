@@ -136,7 +136,7 @@ class ScaledExtent(NamedTuple):
 # Image resolution for diffusion should be divisible by this factor, either because it is the
 # required latent compression factor, or to avoid border artifacts with UNET models.
 def diffusion_multiple(arch: Arch):
-    return 32 if arch is Arch.qwen2 else 16
+    return 32 if arch in (Arch.qwen2, Arch.ideogram46) else 16
 
 
 class CheckpointResolution(NamedTuple):
@@ -196,7 +196,7 @@ def prepare_diffusion_input(
     mult = diffusion_multiple(arch)
 
     # The checkpoint may require a different resolution than what is requested.
-    if arch.is_edit:
+    if arch.is_edit or arch is Arch.ideogram46:
         downscale = False  # Never use 2-pass generation for edit models
 
     min_size, max_size, min_scale, max_scale = CheckpointResolution.compute(
@@ -225,6 +225,11 @@ def prepare_diffusion_input(
     else:  # Desired resolution is in acceptable range. Do 1 pass at desired resolution.
         input = extent
         initial = desired = desired.multiple_of(mult)
+
+    if arch is Arch.ideogram46:
+        # Ideogram4Scheduler accepts 256–8192 pixels on each axis, including narrow selections.
+        scale = min(max(1.0, 256 / desired.shortest_side), 8192 / desired.longest_side)
+        initial = desired = (desired * scale).at_least(256).multiple_of(mult)
 
     # Scale down input images if needed due to resolution_multiplier or max_pixel_count
     if extent.pixel_count > desired.pixel_count:

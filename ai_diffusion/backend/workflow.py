@@ -167,6 +167,8 @@ def load_checkpoint_with_lora(w: ComfyWorkflow, checkpoint: CheckpointInput, mod
                 clip = w.load_clip(te["qwen_3_4b"], type="lumina2")
             case Arch.ernie:
                 clip = w.load_clip(te["ministral"], type="flux2")
+            case Arch.ideogram46:
+                clip = w.load_clip(te["qwen_3vl_8b"], type="ideogram4")
             case Arch.krea2:
                 clip = w.load_clip(te["qwen_3vl_4b"], type="krea2")
             case Arch.qwen2:
@@ -524,6 +526,8 @@ def encode_prompt(
     regions: Output | None,
     image: Output | None = None,
     tiled_vae: bool = False,
+    *,
+    empty_reference=False,
 ):
     """Runs text and image encoder (VLM) to produce embeddings from prompt and reference images.
     Returns positive/negative conditioning, and sometimes the VAE-encoded `image` for reuse.
@@ -531,6 +535,14 @@ def encode_prompt(
     arch = clip.arch
     ref_images = [image] if cond.edit_reference and image is not None else []
     ref_images += [c.image.load(w) for c in cond.all_control if c.mode.is_ip_adapter]
+
+    if arch is Arch.ideogram46:
+        positive = cond.positive.encode(w, clip, cond.style_prompt)
+        if ref_images:
+            positive, negative, empty = w.reference_multi_latent(positive, vae, ref_images)
+            # Only a full-strength canvas edit can start from the empty reference grid.
+            return ConditioningOutput(positive, negative), empty if empty_reference else None
+        return ConditioningOutput(positive, positive), None
 
     if len(cond.regions) <= 1 or all(len(r.loras) == 0 for r in cond.regions):
         if arch is Arch.qwen2:
@@ -1127,6 +1139,8 @@ def inpaint(
             desired_extent, desired_extent, desired_extent, target_bounds.extent
         )
         out_image = vae_decode(w, vae, out_latent, checkpoint.tiled_vae)
+        if models.arch is Arch.ideogram46 and cond.edit_reference:
+            out_image = w.ideogram_snapback(out_image, in_image)
         out_image = w.color_match(out_image, in_image, inpaint_mask, misc.color_match)
         out_image = scale(
             extent.initial, extent.desired, extent.refinement_scaling, w, out_image, models
@@ -1157,13 +1171,24 @@ def refine(
     model = apply_regional_ip_adapter(w, model, cond.regions, extent.initial, models)
     in_image = w.load_image(image, alpha=models.arch.supports_alpha)
     in_image = scale_to_initial(extent, w, in_image, models)
-    prompt, latent = encode_prompt(w, cond, clip, vae, regions, in_image, checkpoint.tiled_vae)
+    prompt, latent = encode_prompt(
+        w,
+        cond,
+        clip,
+        vae,
+        regions,
+        in_image,
+        checkpoint.tiled_vae,
+        empty_reference=cond.edit_reference and sampling.start_step == 0,
+    )
     latent = latent or vae_encode(w, vae, in_image, checkpoint.tiled_vae)
     latent_batch = w.batch_latent(latent, misc.batch_count)
     model, prompt = apply_control(w, model, prompt, cond.all_control, extent.desired, vae, models)
     sampler_params = _sampler_params(sampling, extent.desired)
     sampler = w.sampler_custom_advanced(model, prompt, latent_batch, models.arch, **sampler_params)
     out_image = vae_decode(w, vae, sampler, checkpoint.tiled_vae)
+    if models.arch is Arch.ideogram46 and cond.edit_reference:
+        out_image = w.ideogram_snapback(out_image, in_image)
     out_image = w.nsfw_filter(out_image, sensitivity=misc.nsfw_filter)
     out_image = scale_to_target(extent, w, out_image, models)
     w.send_image(out_image)
@@ -1219,6 +1244,8 @@ def refine_region(
     out_image = scale_refine_and_decode(
         extent, w, cond, sampling, out_latent, model_orig, clip, vae, models, checkpoint.tiled_vae
     )
+    if models.arch is Arch.ideogram46 and cond.edit_reference:
+        out_image = w.ideogram_snapback(out_image, in_image)
     out_image = w.color_match(out_image, in_image, initial_mask, misc.color_match)
     out_image = w.nsfw_filter(out_image, sensitivity=misc.nsfw_filter)
     out_image = scale_to_target(extent, w, out_image, models)
@@ -1505,6 +1532,7 @@ _layer_replace = {
     Arch.flux2_9b: "image {}",
     Arch.qwen_e_p: "Picture {}",
     Arch.qwen2: "<image{}>",
+    Arch.ideogram46: "@Image{}",
 }
 _control_instructions = {
     ControlMode.style: "Apply the style from {}.",

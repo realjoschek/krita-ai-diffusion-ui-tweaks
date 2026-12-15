@@ -17,7 +17,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QMenu,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QToolButton,
     QVBoxLayout,
@@ -42,6 +41,8 @@ from .widget import (
     AdvancedSettingsWidget,
     ErrorBox,
     GenerateButton,
+    LiveToggleButton,
+    QueueButton,
     StrengthWidget,
     StyleSelectWidget,
     WorkspaceSelectWidget,
@@ -111,21 +112,18 @@ class GenerationWidget(QWidget):
         self.context = ContextWidget(self)
 
         self.generate_button = GenerateButton(JobKind.diffusion, self)
-        self.queue_ten_button = QPushButton("+10", self)
-        self.queue_ten_button.setToolTip(_("Add 10 generations to the end of the queue"))
-        self.cancel_queued_button = QPushButton(_("Clear"), self)
-        self.cancel_queued_button.setToolTip(
-            _("Cancel queued jobs in this document and let the current generation finish")
-        )
-        for button in (self.queue_ten_button, self.cancel_queued_button):
-            button.setFixedWidth(button.fontMetrics().horizontalAdvance(button.text()) + 16)
+        self.queue_button = QueueButton(self)
+        self.live_button = LiveToggleButton(self)
+        self.live_button.clicked.connect(self.toggle_live)
 
         self.strength_slider = StrengthWidget()
 
         generate_layout = QHBoxLayout()
+        generate_layout.setSpacing(0)
         generate_layout.addWidget(self.generate_button, 1)
-        generate_layout.addWidget(self.queue_ten_button)
-        generate_layout.addWidget(self.cancel_queued_button)
+        generate_layout.addWidget(self.queue_button)
+        generate_layout.addSpacing(4)
+        generate_layout.addWidget(self.live_button)
 
         actions_layout = QVBoxLayout()
         actions_layout.addLayout(generate_layout)
@@ -239,15 +237,13 @@ class GenerationWidget(QWidget):
                 model.live.is_active_changed.connect(self.update_live),
                 self.add_region_button.clicked.connect(self.add_region),
                 self.region_prompt.activated.connect(model.generate),
-                self.generate_button.clicked.connect(model.generate),
-                self.generate_button.ctrl_clicked.connect(model.generate_replace),
-                self.queue_ten_button.clicked.connect(model.generate_ten),
-                self.cancel_queued_button.clicked.connect(lambda: model.cancel(queued=True)),
+                self.generate_button.activated.connect(model.generate),
             ]
             self.region_prompt.regions = model.regions
             self.control_list.model = model
             self.context.model = model
             self.generate_button.model = model
+            self.queue_button.model = model
             self.advanced_settings.model = model
             self.progress_bar.model = model
             self.strength_slider.model = model
@@ -256,10 +252,15 @@ class GenerationWidget(QWidget):
             self.update_generate_options()
             self.update_live()
 
+    def toggle_live(self):
+        self.model.live.is_active = not self.model.live.is_active
+
     def update_live(self):
         active = self.model.live.is_active
-        self.queue_ten_button.setEnabled(not active)
+        self.live_button.setChecked(active)
+        self.live_button.setIcon(theme.icon("pause" if active else "play"))
         self.generate_button.setEnabled(not active)
+        self.queue_button.setVisible(not settings.preview_reel_enabled)
         self.preview_reel.setVisible(settings.preview_reel_enabled and not active)
         self.live_controls.setVisible(active)
         self.advanced_settings.setVisible(not active)

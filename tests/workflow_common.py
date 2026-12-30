@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ files = FileLibrary(FileCollection(), FileCollection())
 
 
 async def connect_local():
-    client = ComfyClient(ComfyClient.default_url)
+    client = ComfyClient(os.environ.get("COMFY_URL", ComfyClient.default_url))
     await client.connect()
     async for _ in client.discover_models(refresh=False):
         pass
@@ -92,6 +93,10 @@ def default_style(client: Client, arch=Arch.sd15):
         style.sampler = "Flux - Euler simple"
         style.cfg_scale = 3.5
         style.sampler_steps = 20
+    if arch is Arch.krea2:
+        style.sampler = "Flux - Euler simple"
+        style.cfg_scale = 1.0
+        style.sampler_steps = 8
     return style
 
 

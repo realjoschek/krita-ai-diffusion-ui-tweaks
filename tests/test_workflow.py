@@ -108,6 +108,15 @@ def test_inpaint_params():
     h = detect_inpaint(InpaintMode.fill, bounds, Arch.flux_k, no_cond, 1.0)
     assert h.fill is FillMode.none
 
+    for mode in InpaintMode:
+        if mode is InpaintMode.automatic:
+            continue
+        for edit_reference in (False, True):
+            cond = ConditioningInput("ship", edit_reference=edit_reference)
+            krea = detect_inpaint(mode, bounds, Arch.krea2, cond, 1.0)
+            assert krea.fill is FillMode.neutral
+            assert krea.use_inpaint_model
+
 
 def test_anima_lllite_control_workflow():
     w = ComfyWorkflow()
@@ -417,9 +426,11 @@ def test_inpaint(qtapp, client):
     qtapp.run(main())
 
 
-@pytest.mark.parametrize("sdver", [Arch.sd15, Arch.sdxl, Arch.zimage, Arch.flux2_4b, Arch.anima])
+@pytest.mark.parametrize(
+    "sdver", [Arch.sd15, Arch.sdxl, Arch.zimage, Arch.flux2_4b, Arch.anima, Arch.krea2]
+)
 def test_inpaint_upscale(qtapp, client, sdver):
-    if isinstance(client, CloudClient) and sdver is Arch.anima:
+    if isinstance(client, CloudClient) and sdver in {Arch.anima, Arch.krea2}:
         pytest.skip("Skipping test for CloudClient with anima model")
     image = Image.load(image_dir / "beach_1536x1024.webp")
     mask = Mask.rectangle(Bounds(150, 150, 768, 512), Bounds(150, 50, 1068, 812))
@@ -742,6 +753,7 @@ _control_lines_setup = {
     "sdxl": (Arch.sdxl, ControlMode.soft_edge, 0.7),
     "zimage": (Arch.zimage, ControlMode.soft_edge, 0.7),
     "anima": (Arch.anima, ControlMode.line_art, 1.0),
+    "krea2": (Arch.krea2, ControlMode.scribble, 1.0),
 }
 
 
@@ -873,14 +885,15 @@ def test_style_composition_sdxl(qtapp, client):
     run_and_save(qtapp, client, job, "test_style_composition")
 
 
-@pytest.mark.parametrize("sdver", [Arch.sd15, Arch.sdxl])
-def test_ip_adapter_face(qtapp, client, sdver):
-    extent = Extent(650, 650) if sdver == Arch.sd15 else Extent(1024, 1024)
+@pytest.mark.parametrize("arch", [Arch.sd15, Arch.sdxl, Arch.krea2])
+def test_character_reference(qtapp, client, arch):
+    extent = Extent(650, 650) if arch == Arch.sd15 else Extent(1024, 1024)
     image = Image.load(image_dir / "face.webp")
     cond = ConditioningInput("portrait photo of a woman at a garden party")
     cond.control = [ControlInput(ControlMode.face, image, 0.9)]
-    job = create(WorkflowKind.generate, client, canvas=extent, cond=cond)
-    run_and_save(qtapp, client, job, f"test_ip_adapter_face_{sdver.name}")
+    style = default_style(client, arch)
+    job = create(WorkflowKind.generate, client, style=style, canvas=extent, cond=cond)
+    run_and_save(qtapp, client, job, f"test_character_reference_{arch.name}")
 
 
 def test_upscale_simple(qtapp, client: Client):

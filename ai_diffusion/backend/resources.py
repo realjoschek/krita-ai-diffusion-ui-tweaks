@@ -10,10 +10,10 @@ from typing import Any, NamedTuple
 
 # Version identifier for all the resources defined here. This is used as the server version.
 # It usually follows the plugin version, but not all new plugin versions also require a server update.
-version = "2.0.0"
+version = "2.1.0"
 
 comfy_url = "https://github.com/comfyanonymous/ComfyUI"
-comfy_version = "237920dcce5b5c100e91789f9058c486ceeb60cc"
+comfy_version = "cf82f2ac9899a04303c1b7cdbbfb17e5c74d0733"
 
 
 class CustomNode(NamedTuple):
@@ -43,14 +43,14 @@ required_custom_nodes = [
         "External Tooling Nodes",
         "comfyui-tooling-nodes",
         "https://github.com/Acly/comfyui-tooling-nodes",
-        "4d5ee9add6f7775085d868f079a9cdfdcf1382c2",
+        "bd00260ec79f0342f9f45caf042047342f4bb8a4",
         ["ETN_LoadImageCache", "ETN_SaveImageCache", "ETN_Translate"],
     ),
     CustomNode(
         "Inpaint Nodes",
         "comfyui-inpaint-nodes",
         "https://github.com/Acly/comfyui-inpaint-nodes",
-        "5b7681746fe19e563113d27366ba85236bc1ba5b",
+        "0c2e997dec75ef1871c594bcd4662640375d9d09",
         [
             "INPAINT_LoadFooocusInpaint",
             "INPAINT_ShrinkMask",
@@ -420,6 +420,14 @@ class ControlMode(Enum):
                 ControlMode.pose,
                 ControlMode.blur,
             ]
+        if arch is Arch.krea2:
+            return self in [
+                ControlMode.scribble,
+                ControlMode.line_art,
+                ControlMode.soft_edge,
+                ControlMode.depth,
+                ControlMode.segmentation,
+            ]
         if arch is Arch.zimage:
             return self in [
                 ControlMode.inpaint,
@@ -512,7 +520,7 @@ class ModelFile(NamedTuple):
     @staticmethod
     def parse(data: dict[str, Any], parent_id: ResourceId):
         id = ResourceId.parse(data.get("id", parent_id.string))
-        sha256 = data.get("sha256", None)
+        sha256 = data.get("sha256")
         return ModelFile(Path(data["path"]), data["url"], id, sha256)
 
     def as_dict(self, with_id=True):
@@ -720,7 +728,7 @@ def update_model_checksums(models_path: Path):
                         print(f"Error computing checksum for {file['path']}: {e}")
 
     if modified:
-        with open(_models_file, "w") as f:
+        with open(_models_file, "w", encoding="utf-8") as f:
             json.dump(_models_dict, f, indent=2)
         print(f"Updated checksums written to {_models_file}")
 
@@ -737,7 +745,7 @@ def verify_model_integrity(base_dir: Path | None = None):
 
 
 def search_path(kind: ResourceKind, arch: Arch, identifier: ControlMode | UpscalerName | str):
-    return search_paths.get(resource_id(kind, arch, identifier), None)
+    return search_paths.get(resource_id(kind, arch, identifier))
 
 
 def is_required(kind: ResourceKind, arch: Arch, identifier: ControlMode | UpscalerName | str):
@@ -818,6 +826,10 @@ search_paths: dict[str, list[str]] = {
     resource_id(ResourceKind.lora, Arch.sdxl, ControlMode.face): ["ip-adapter-faceid-plusv2_sdxl_lora", "ip-adapter-faceid_sdxl_lora"],
     resource_id(ResourceKind.lora, Arch.flux, ControlMode.depth): ["flux1-depth"],
     resource_id(ResourceKind.lora, Arch.flux, ControlMode.canny_edge): ["flux1-canny"],
+    resource_id(ResourceKind.lora, Arch.krea2, ControlMode.universal): ["krea2-anythng"],
+    resource_id(ResourceKind.lora, Arch.krea2, ControlMode.inpaint): ["krea2*anypaint"],
+    resource_id(ResourceKind.lora, Arch.krea2, ControlMode.face): ["krea2_identity_edit"],
+    resource_id(ResourceKind.lora, Arch.krea2, ControlMode.pose): ["krea2*openpose"],
     resource_id(ResourceKind.lora, Arch.flux2_4b, ControlMode.inpaint): ["flux-2-klein-4B-outpaint-lora", "4b-outpaint-lora", "LyNiaZ53Tudg0J6sT8Xbx"],
     resource_id(ResourceKind.model_patch, Arch.zimage, ControlMode.universal): ["z-image-turbo-fun-controlnet-union-2.1", "z-image-turbo-fun-controlnet-union"],
     resource_id(ResourceKind.model_patch, Arch.zimage, ControlMode.blur): ["z-image-turbo-fun-controlnet-tile-2.1", "z-image-turbo-fun-controlnet-tile"],
@@ -924,5 +936,9 @@ recommended_resource_ids = [
     ResourceId(ResourceKind.lora, Arch.flux, "turbo"),
     ResourceId(ResourceKind.model_patch, Arch.zimage, ControlMode.universal),
     ResourceId(ResourceKind.model_patch, Arch.zimage, ControlMode.blur),
+    ResourceId(ResourceKind.lora, Arch.krea2, ControlMode.inpaint),
+    ResourceId(ResourceKind.lora, Arch.krea2, ControlMode.universal),
+    ResourceId(ResourceKind.lora, Arch.krea2, ControlMode.face),
+    ResourceId(ResourceKind.lora, Arch.krea2, ControlMode.pose),
 ]
 recommended_models = [get_resource(rid) for rid in recommended_resource_ids]

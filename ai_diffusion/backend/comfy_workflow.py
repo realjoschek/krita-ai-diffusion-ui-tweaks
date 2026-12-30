@@ -177,7 +177,7 @@ class ComfyWorkflow:
         if filepath.suffix != ".json":
             filepath = filepath / "workflow.json"
         filepath.parent.mkdir(parents=True, exist_ok=True)
-        with open(filepath, "w") as f:
+        with open(filepath, "w", encoding="utf-8") as f:
             json.dump(self.root, f, indent=4)
         for id, image in self.images.items():
             image.save(filepath.parent / f"{id}.png")
@@ -702,6 +702,28 @@ class ComfyWorkflow:
     def reference_latent(self, conditioning: Output, latent: Output):
         return self.add("ReferenceLatent", 1, conditioning=conditioning, latent=latent)
 
+    def patch_krea2_inpaint(self, model: Output, mode: str, strength=1.0):
+        return self.add(
+            "INPAINT_Krea2InpaintModelPatch",
+            1,
+            model=model,
+            mode=mode,
+            kv_cache=mode != "identity_edit",
+            ref_strength=strength,
+        )
+
+    def text_encode_krea2_inpaint(
+        self, clip: Output, image: Output, prompt: str | Output, target_size=384
+    ):
+        return self.add(
+            "INPAINT_TextEncodeKrea2Inpaint",
+            1,
+            clip=clip,
+            image=image,
+            prompt=prompt,
+            target_size=target_size,
+        )
+
     def text_encode_qwen_image_edit(
         self, clip: Output, vae: Output | None, image: Output, prompt: str | Output
     ):
@@ -813,18 +835,17 @@ class ComfyWorkflow:
             )
         )
 
-    def apply_controlnet_lllite(
+    def apply_control(
         self,
         model: Output,
-        lllite_name: str,
+        name: str,
         image: Output,
         strength=1.0,
         range: tuple[float, float] = (0.0, 1.0),
         mask: Output | None = None,
+        vae: Output | None = None,
     ):
-        model, control_net = self.add_cached(
-            "ETN_control_load", 2, model=model, weights=lllite_name
-        )
+        model, control_net = self.add_cached("ETN_control_load", 2, model=model, weights=name)
         inputs = {
             "model": model,
             "control_net": control_net,
@@ -835,6 +856,8 @@ class ComfyWorkflow:
         }
         if mask is not None:
             inputs["mask"] = mask
+        if vae is not None:
+            inputs["vae"] = vae
         return self.add("ETN_control_apply", 1, **inputs)
 
     def set_controlnet_type(self, controlnet: Output, mode: ControlMode):
@@ -1064,6 +1087,15 @@ class ComfyWorkflow:
             upscale_method=method,
             crop="disabled",
         )
+
+    def scale_longest(self, image: Output, size: int, method="area"):
+        args = {
+            "input": image,
+            "resize_type": "scale longer dimension",
+            "resize_type.longer_size": size,
+            "scale_method": method,
+        }
+        return self.add("ResizeImageMaskNode", 1, **args)
 
     def scale_control_image(self, image: Output, extent: Extent):
         return self.add(
@@ -1320,7 +1352,10 @@ class ComfyWorkflow:
         if self._run_mode is ComfyRunMode.runtime:
             # use smaller model, but it requires onnxruntime, see #630
             mdls["bbox_detector"] = "yolo_nas_l_fp16.onnx"
-        return self.add("DWPreprocessor", 1, image=image, resolution=resolution, **feat, **mdls)
+        result, _keypoints = self.add(
+            "DWPreprocessor", 2, image=image, resolution=resolution, **feat, **mdls
+        )
+        return result
 
     def easy_cache(self, model: Output, arch: Arch):
         threshold = 0.2 if arch.is_sdxl_like else 0.12

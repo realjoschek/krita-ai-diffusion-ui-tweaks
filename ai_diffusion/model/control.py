@@ -92,7 +92,7 @@ class ControlLayer(QObject, ObservableProperties):
         model.edit_mode_changed.connect(self._update_is_supported)
         model._connection.state_changed.connect(self._update_is_supported)
         self.layer_id_changed.connect(self._update_is_pose_vector)
-        model.jobs.job_finished.connect(self._update_active_job)
+        model.jobs.count_changed.connect(self._update_active_job)
 
     @property
     def layer(self):
@@ -167,21 +167,22 @@ class ControlLayer(QObject, ObservableProperties):
         if self.mode.is_ip_adapter and not layer.bounds.is_zero:
             bounds = None  # ignore mask bounds, use layer bounds
 
+        arch = self._model.arch
         image = layer.get_pixels(bounds, time)
 
         if self.mode is ControlMode.segmentation:
+            image.make_opaque(background=Qt.GlobalColor.black)
+        elif self.mode.is_lines or self.mode is ControlMode.stencil:
             image.make_opaque(background=Qt.GlobalColor.white)
-
-        if self.mode.is_lines or self.mode is ControlMode.stencil:
-            image.make_opaque(background=Qt.GlobalColor.white)
+        elif not arch.supports_alpha:
+            image.make_opaque(background=Qt.GlobalColor.black)
 
         if self.mode.is_ip_adapter:
-            if self._model.arch.supports_edit:
-                if image.extent.height > extent.height:
-                    w = (image.extent.width * extent.height) // image.extent.height
-                    image = Image.scale(image, Extent(w, extent.height))
-            else:
+            if arch.is_sdxl_like or arch is Arch.sd15:
                 image = Image.scale(image, self.clip_vision_extent)
+            elif image.extent.height > extent.height:
+                w = (image.extent.width * extent.height) // image.extent.height
+                image = Image.scale(image, Extent(w, extent.height))
 
         strength = self.strength / self.strength_multiplier
         return ControlInput(self.mode, image, strength, (self.start, self.end))
@@ -238,7 +239,7 @@ class ControlLayer(QObject, ObservableProperties):
 
     def generate(self):
         self._generate_job = self._model.generate_control_layer(self)
-        self.has_active_job = True
+        self._update_active_job()
 
     def _update_is_supported(self):
         is_supported = True
@@ -258,38 +259,25 @@ class ControlLayer(QObject, ObservableProperties):
 
             if self.mode.is_ip_adapter and models.arch.supports_edit:
                 is_supported = True  # Reference images are merged into the conditioning context
-            elif self.mode.is_ip_adapter and models.ip_adapter.find(self.mode) is None:
-                search_path = resources.search_path(ResourceKind.ip_adapter, models.arch, self.mode)
-                if search_path:
-                    self.error_text = (
-                        _("The server is missing the IP-Adapter model") + f" {self.mode.text}"
-                    )
-                    self._error_text_short = _("Missing control model")
-                else:
-                    self.error_text = _("Not supported for") + f" {models.arch.value}"
-                    self._error_text_short = _("Not supported")
-                if not client.features.ip_adapter:
-                    self.error_text = _("IP-Adapter is not supported by this GPU")
-                    self._error_text_short = _("Not supported")
-                is_supported = False
             elif self.mode.is_control_net and models.arch.supports_edit:
                 is_supported = self.mode.can_substitute_instruction(models.arch)
                 if not is_supported:
                     self.error_text = _("Not supported for") + f" {models.arch.value}"
                     self._error_text_short = _("Not supported")
-            elif self.mode.is_control_net:
+            else:
                 model = models.find_control(self.mode)
                 self.has_range = model == models.control.find(self.mode, True)
                 if model is None:
                     search_arch = Arch.illu if models.arch is Arch.illu_v else models.arch
                     search_path = (
                         resources.search_path(ResourceKind.controlnet, search_arch, self.mode)
+                        or resources.search_path(ResourceKind.ip_adapter, search_arch, self.mode)
                         or resources.search_path(ResourceKind.model_patch, search_arch, self.mode)
                         or resources.search_path(ResourceKind.lora, models.arch, self.mode)
                     )
                     if search_path:
                         self.error_text = (
-                            _("The ControlNet model is not installed") + f" {search_path}"
+                            _("The Control model is not installed") + f" {search_path}"
                         )
                         self._error_text_short = _("Missing control model")
                     else:
@@ -311,10 +299,12 @@ class ControlLayer(QObject, ObservableProperties):
     def _update_active_job(self):
         from .jobs import JobState
 
-        active = not (self._generate_job is None or self._generate_job.state is JobState.finished)
-        if self.has_active_job and not active:
-            self._job = None  # job done
-        self.has_active_job = active
+        job = self._generate_job
+        self.has_active_job = (
+            job is not None
+            and job in self._model.jobs
+            and job.state in [JobState.queued, JobState.executing]
+        )
 
 
 class ControlLayerList(QObject):
@@ -549,7 +539,7 @@ class ControlPresets:
 
     def _read_file(self, path: Path):
         try:
-            return json.load(path.open("r"))
+            return json.load(path.open("r", encoding="utf-8"))
         except Exception as e:
             raise ValueError(f"Failed to read control layer presets file {path}: {e}") from e
 
@@ -596,7 +586,7 @@ control_mode_text = {
     ControlMode.inpaint: _("Inpaint"),
     ControlMode.style: _("Style"),
     ControlMode.composition: _("Composition"),
-    ControlMode.face: _("Face"),
+    ControlMode.face: _("Character"),
     ControlMode.universal: _("Universal"),
     ControlMode.scribble: _("Scribble"),
     ControlMode.line_art: _("Line Art"),
